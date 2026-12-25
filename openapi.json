@@ -752,5 +752,10 @@
         "title": "ValidationError"
       }
     }
-  }
+  },
+  "servers": [
+    {
+      "url": "https://csv-doctor-api-trib.onrender.com"
+    }
+  ]
 }
