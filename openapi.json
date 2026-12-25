@@ -1,0 +1,594 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CSV Doctor Micro-API",
+    "description": "Deterministic normalization for messy CSV/TSV exports: auto-detect encoding & delimiter, repair ragged rows, parse US/EU currencies & accounting negatives, standardize dates to ISO-8601, deduplicate rows & headers, infer column schema, and optionally redact PII.",
+    "version": "0.2.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "type": "object",
+                  "title": "Response Health Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pricing": {
+      "get": {
+        "summary": "Pricing",
+        "operationId": "pricing_pricing_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Pricing Pricing Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/.well-known/x402.json": {
+      "get": {
+        "summary": "X402 Manifest",
+        "operationId": "x402_manifest__well_known_x402_json_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response X402 Manifest  Well Known X402 Json Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/clean": {
+      "post": {
+        "summary": "Clean Json Endpoint",
+        "operationId": "clean_json_endpoint_v1_clean_post",
+        "parameters": [
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "x-rapidapi-proxy-secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          },
+          {
+            "name": "x-rapidapi-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Clean Json Endpoint V1 Clean Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/inspect": {
+      "post": {
+        "summary": "Inspect Json Endpoint",
+        "operationId": "inspect_json_endpoint_v1_inspect_post",
+        "parameters": [
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "x-rapidapi-proxy-secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          },
+          {
+            "name": "x-rapidapi-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Inspect Json Endpoint V1 Inspect Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/clean/file": {
+      "post": {
+        "summary": "Clean File Endpoint",
+        "operationId": "clean_file_endpoint_v1_clean_file_post",
+        "parameters": [
+          {
+            "name": "output_format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "type": "string",
+              "default": "json",
+              "title": "Output Format"
+            }
+          },
+          {
+            "name": "header_style",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "snake_case",
+                "camelCase",
+                "keep"
+              ],
+              "type": "string",
+              "default": "snake_case",
+              "title": "Header Style"
+            }
+          },
+          {
+            "name": "date_order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "US",
+                "EU"
+              ],
+              "type": "string",
+              "default": "US",
+              "title": "Date Order"
+            }
+          },
+          {
+            "name": "redact_pii",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Redact Pii"
+            }
+          },
+          {
+            "name": "deduplicate_rows",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Deduplicate Rows"
+            }
+          },
+          {
+            "name": "delimiter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delimiter"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "x-rapidapi-proxy-secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-Proxy-Secret"
+            }
+          },
+          {
+            "name": "x-rapidapi-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Rapidapi-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_clean_file_endpoint_v1_clean_file_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Body_clean_file_endpoint_v1_clean_file_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_clean_file_endpoint_v1_clean_file_post"
+      },
+      "CleanRequest": {
+        "properties": {
+          "csv_text": {
+            "type": "string",
+            "title": "Csv Text",
+            "description": "Raw messy CSV/TSV content as a string"
+          },
+          "delimiter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delimiter",
+            "description": "Force delimiter (',', ';', '\\t', '|') or omit to auto-detect"
+          },
+          "header_style": {
+            "type": "string",
+            "enum": [
+              "snake_case",
+              "camelCase",
+              "keep"
+            ],
+            "title": "Header Style",
+            "description": "snake_case | camelCase | keep",
+            "default": "snake_case"
+          },
+          "trim_whitespace": {
+            "type": "boolean",
+            "title": "Trim Whitespace",
+            "default": true
+          },
+          "drop_empty_rows": {
+            "type": "boolean",
+            "title": "Drop Empty Rows",
+            "default": true
+          },
+          "deduplicate_rows": {
+            "type": "boolean",
+            "title": "Deduplicate Rows",
+            "default": true
+          },
+          "normalize_nulls": {
+            "type": "boolean",
+            "title": "Normalize Nulls",
+            "default": true
+          },
+          "coerce_numbers": {
+            "type": "boolean",
+            "title": "Coerce Numbers",
+            "default": true
+          },
+          "coerce_dates": {
+            "type": "boolean",
+            "title": "Coerce Dates",
+            "default": true
+          },
+          "coerce_booleans": {
+            "type": "boolean",
+            "title": "Coerce Booleans",
+            "default": true
+          },
+          "date_order": {
+            "type": "string",
+            "enum": [
+              "US",
+              "EU"
+            ],
+            "title": "Date Order",
+            "description": "US (MM/DD/YYYY) or EU (DD/MM/YYYY)",
+            "default": "US"
+          },
+          "redact_pii": {
+            "type": "boolean",
+            "title": "Redact Pii",
+            "description": "Mask emails, phone numbers, SSNs, and card numbers",
+            "default": false
+          },
+          "has_header": {
+            "type": "boolean",
+            "title": "Has Header",
+            "default": true
+          },
+          "include_clean_csv": {
+            "type": "boolean",
+            "title": "Include Clean Csv",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "csv_text"
+        ],
+        "title": "CleanRequest"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

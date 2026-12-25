@@ -1,0 +1,33 @@
+app = "csv-doctor-api"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  MAX_UPLOAD_BYTES = "5242880"
+  RATE_LIMIT_RPM = "60"
+  DEMO_RATE_LIMIT_RPM = "10"
+  PAY_TO_BASE_ADDRESS = "0x314DA6322525A9fD545bA43f06c5e71fC32c061f"
+  PRICE_PER_CALL_USD = "0.005"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+[[http_service.checks]]
+  grace_period = "10s"
+  interval = "30s"
+  method = "GET"
+  timeout = "5s"
+  path = "/health"
+
+[[vm]]
+  memory = "256mb"
+  cpu_kind = "shared"
+  cpus = 1
