@@ -38,7 +38,7 @@ from app.x402 import X402PaymentMiddleware, X402RouteSpec, openapi_x_payment_inf
 
 app = FastAPI(
     title="CSV Doctor Micro-API",
-    version="0.5.0",
+    version="0.6.0",
     description=(
         "Deterministically normalize and repair messy CSV/TSV files into clean RFC-4180 CSV and typed JSON. "
         "Takes raw csv_text (or file upload) with options for delimiter, date_order, header_style, and redact_pii. "
@@ -197,7 +197,7 @@ def _build_landing_html() -> str:
       <h2>Instant Self-Serve Base Mainnet USDC Unlock (No Account Needed)</h2>
       <div style="color:#93a3c7; font-size:0.9rem; margin-bottom:10px;">
         Send <strong>1+ USDC</strong> (Starter, 30d) or <strong>10+ USDC</strong> (Pro, 1 yr) on <strong>Base Mainnet</strong> to
-        <code>{os.getenv("PAY_TO_BASE_ADDRESS", "0x314DA6322525A9fD545bA43f06c5e71fC32c061f")}</code>, then paste your transaction hash below for an immediate production <code>X-API-Key</code>:
+        <code>{os.getenv("PAY_TO_BASE_ADDRESS", "0xAe2FA2aFd29b4d080BcA71D19e956931be45d136")}</code>, then paste your transaction hash below for an immediate production <code>X-API-Key</code>:
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
         <input id="usdcTx" type="text" placeholder="0x... Base Mainnet USDC transaction hash" style="flex:1; min-width:260px; background:#090d1a; color:#e6ecf8; border:1px solid #253052; border-radius:8px; padding:10px 12px; font-family:ui-monospace,Consolas,monospace; font-size:13px;" />
@@ -326,6 +326,29 @@ def _build_landing_html() -> str:
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def landing() -> str:
     return _build_landing_html()
+
+
+@app.get("/llms.txt", response_class=PlainTextResponse, include_in_schema=False)
+def llms_txt(request: Request) -> str:
+    origin = str(request.base_url).rstrip("/")
+    if origin.startswith("http://") and not any(h in origin for h in ("127.0.0.1", "localhost", "testserver")):
+        origin = "https://" + origin.removeprefix("http://")
+    pay_base = os.getenv("PAY_TO_BASE_ADDRESS", "0xAe2FA2aFd29b4d080BcA71D19e956931be45d136")
+    pay_sol = os.getenv("PAY_TO_SOLANA_ADDRESS", "Bdtmoydvkpxjf3Prn87YAr9eCWc7b36DpnWWUrSPf2bp")
+    return (
+        f"# CSV Doctor Micro-API (v{app.version})\n\n"
+        "> Deterministic RFC-4180 CSV/TSV normalizer & auditor for AI agents and ETL pipelines.\n\n"
+        "## Paid Endpoints ($0.02 USDC/call via x402 v2 on Base & Solana Mainnet)\n"
+        f"- POST {origin}/v1/clean — Repair encoding, mixed delimiters, EU/US currencies, dates, ragged rows, duplicates & optional PII redaction.\n"
+        f"- POST {origin}/v1/inspect — Fast schema, encoding, delimiter & data-quality audit without returning rows.\n\n"
+        "## Discovery & Payment\n"
+        f"- OpenAPI 3.1: {origin}/openapi.json\n"
+        f"- x402 Discovery: {origin}/.well-known/x402\n"
+        f"- Base Mainnet USDC payTo: {pay_base}\n"
+        f"- Solana Mainnet USDC payTo: {pay_sol}\n"
+        f"- Self-Serve Base USDC Pass ($1 Starter / $10 Pro) & $10 PayPal Checkout: {origin}/\n"
+        "- MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
+    )
 
 
 @app.get("/health")
@@ -460,14 +483,17 @@ def demo_clean_endpoint(payload: CleanRequest, _caller: str = Depends(verify_dem
     return _run_clean(payload, raw)
 
 
-@app.post("/v1/clean", openapi_extra=openapi_x_payment_info("0.02"))
+X402_RESPONSES = {402: {"description": "Payment Required — x402 v2 USDC offer on Base Mainnet & Solana Mainnet ($0.02/call)"}}
+
+
+@app.post("/v1/clean", openapi_extra=openapi_x_payment_info("0.02"), responses=X402_RESPONSES)
 def clean_json_endpoint(payload: CleanRequest, _caller: str = Depends(verify_access)) -> dict:
     raw = payload.csv_text.encode("utf-8")
     _check_size(raw)
     return _run_clean(payload, raw)
 
 
-@app.post("/v1/inspect", openapi_extra=openapi_x_payment_info("0.02"))
+@app.post("/v1/inspect", openapi_extra=openapi_x_payment_info("0.02"), responses=X402_RESPONSES)
 def inspect_json_endpoint(payload: CleanRequest, _caller: str = Depends(verify_access)) -> dict:
     raw = payload.csv_text.encode("utf-8")
     _check_size(raw)
