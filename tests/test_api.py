@@ -126,9 +126,35 @@ def test_auth_rapidapi_apikey_and_http_402_base_usdc(monkeypatch):
     assert r_fail.status_code == 401
 
     monkeypatch.setenv("PAY_TO_BASE_ADDRESS", "0x314DA6322525A9fD545bA43f06c5e71fC32c061f")
-    r_402 = client.post("/v1/clean", json={"csv_text": "a,b\n1,2\n"})
+    monkeypatch.setenv("PAY_TO_SOLANA_ADDRESS", "Bdtmoydvkpxjf3Prn87YAr9eCWc7b36DpnWWUrSPf2bp")
+    monkeypatch.setenv("X402_SOLANA_FEE_PAYER", "CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww")
+
+    # Empty POST probe returns official x402 v2 402 (header + JSON body + Bazaar metadata)
+    r_402 = client.post("/v1/clean", json={})
     assert r_402.status_code == 402
-    assert r_402.json()["detail"]["payment"]["crypto_x402"]["chain_id"] == 8453
+    assert "payment-required" in {k.lower() for k in r_402.headers}
+    body_402 = r_402.json()
+    assert body_402["x402Version"] == 2
+    assert {a["network"] for a in body_402["accepts"]} == {"eip155:8453", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"}
+    assert "bazaar" in body_402["extensions"]
+
+    # /.well-known/x402 discovery document lists paid resources
+    disc = client.get("/.well-known/x402")
+    assert disc.status_code == 200
+    assert any(u.endswith("/v1/clean") for u in disc.json()["resources"])
+
+    # Mock x402 facilitator verify + settle -> PAYMENT-SIGNATURE unlocks /v1/clean with PAYMENT-RESPONSE
+    import base64
+    from app import x402 as x402_mod
+    monkeypatch.setattr(
+        x402_mod,
+        "_facilitator_post",
+        lambda path, payload: {"isValid": True, "payer": "0xBuyer"} if path == "/verify" else {"success": True, "transaction": "0xtx123", "payer": "0xBuyer"},
+    )
+    fake_sig = base64.b64encode(json.dumps({"x402Version": 2, "accepted": {"network": "eip155:8453"}}).encode()).decode()
+    r_paid = client.post("/v1/clean", json={"csv_text": "a,b\n1,2\n"}, headers={"PAYMENT-SIGNATURE": fake_sig})
+    assert r_paid.status_code == 200
+    assert "payment-response" in {k.lower() for k in r_paid.headers}
 
     x402 = client.get("/.well-known/x402.json")
     assert x402.status_code == 200

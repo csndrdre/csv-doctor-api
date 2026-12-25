@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "CSV Doctor Micro-API",
-    "description": "Deterministic normalization for messy CSV/TSV exports: auto-detect encoding & delimiter, repair ragged rows, parse US/EU currencies & accounting negatives, standardize dates to ISO-8601, deduplicate rows & headers, infer column schema, and optionally redact PII.",
-    "version": "0.4.0"
+    "description": "Deterministically normalize and repair messy CSV/TSV files into clean RFC-4180 CSV and typed JSON. Takes raw csv_text (or file upload) with options for delimiter, date_order, header_style, and redact_pii. Fixes broken encodings, mixed delimiters, EU/US currencies, dates, ragged rows, and duplicates. For pure schema validation without repair, use a CSV validator instead.",
+    "version": "0.5.0"
   },
   "paths": {
     "/health": {
@@ -266,6 +266,18 @@
               }
             }
           }
+        },
+        "x-payment-info": {
+          "protocols": [
+            "x402"
+          ],
+          "pricingMode": "fixed",
+          "price": "0.02",
+          "currency": "USD",
+          "networks": [
+            "eip155:8453",
+            "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+          ]
         }
       }
     },
@@ -356,6 +368,18 @@
               }
             }
           }
+        },
+        "x-payment-info": {
+          "protocols": [
+            "x402"
+          ],
+          "pricingMode": "fixed",
+          "price": "0.02",
+          "currency": "USD",
+          "networks": [
+            "eip155:8453",
+            "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+          ]
         }
       }
     },

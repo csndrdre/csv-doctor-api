@@ -30,19 +30,49 @@ from app.security import (
     MAX_UPLOAD_BYTES,
     get_auth_mode,
     get_payment_info,
+    has_valid_alt_auth,
     verify_access,
     verify_demo_access,
 )
+from app.x402 import X402PaymentMiddleware, X402RouteSpec, openapi_x_payment_info
 
 app = FastAPI(
     title="CSV Doctor Micro-API",
-    version="0.4.0",
+    version="0.5.0",
     description=(
-        "Deterministic normalization for messy CSV/TSV exports: auto-detect encoding & delimiter, "
-        "repair ragged rows, parse US/EU currencies & accounting negatives, standardize dates to ISO-8601, "
-        "deduplicate rows & headers, infer column schema, and optionally redact PII."
+        "Deterministically normalize and repair messy CSV/TSV files into clean RFC-4180 CSV and typed JSON. "
+        "Takes raw csv_text (or file upload) with options for delimiter, date_order, header_style, and redact_pii. "
+        "Fixes broken encodings, mixed delimiters, EU/US currencies, dates, ragged rows, and duplicates. "
+        "For pure schema validation without repair, use a CSV validator instead."
     ),
 )
+
+X402_ROUTES = {
+    ("POST", "/v1/clean"): X402RouteSpec(
+        method="POST",
+        path="/v1/clean",
+        description=(
+            "Normalize and repair messy CSV/TSV into clean RFC-4180 CSV, typed JSON records, and column schema. "
+            "Takes csv_text plus optional date_order (US/EU), header_style, and redact_pii. "
+            "For schema-only validation without data repair, use a CSV validator instead."
+        ),
+        input_example={"csv_text": "First Name;Amount;Date\nAlice;1.234,50 €;25/12/2026\n", "date_order": "EU"},
+        output_example={"headers": ["first_name", "amount", "date"], "records": [{"first_name": "Alice", "amount": 1234.5, "date": "2026-12-25"}]},
+        input_schema={"type": "object", "properties": {"csv_text": {"type": "string"}, "date_order": {"type": "string", "enum": ["US", "EU"]}, "redact_pii": {"type": "boolean"}}, "required": ["csv_text"]},
+    ),
+    ("POST", "/v1/inspect"): X402RouteSpec(
+        method="POST",
+        path="/v1/inspect",
+        description=(
+            "Audit messy CSV/TSV encoding, delimiter, ragged rows, duplicates, PII count, and inferred schema without returning rows. "
+            "Takes csv_text. For full cleaned CSV/JSON output, use POST /v1/clean instead."
+        ),
+        input_example={"csv_text": "Email|Spend\nuser@test.com|$1,500.00\n"},
+        output_example={"delimiter_detected": "|", "stats": {"pii_redactions": 1, "output_rows": 1}},
+        input_schema={"type": "object", "properties": {"csv_text": {"type": "string"}}, "required": ["csv_text"]},
+    ),
+}
+app.add_middleware(X402PaymentMiddleware, routes=X402_ROUTES, has_alt_auth=has_valid_alt_auth)
 
 
 class CleanRequest(BaseModel):
@@ -316,6 +346,17 @@ def pricing() -> dict:
     return get_payment_info()
 
 
+@app.get("/.well-known/x402", include_in_schema=False)
+def x402_discovery(request: Request) -> dict:
+    origin = str(request.base_url).rstrip("/")
+    if origin.startswith("http://") and not any(h in origin for h in ("127.0.0.1", "localhost", "testserver")):
+        origin = "https://" + origin.removeprefix("http://")
+    return {
+        "version": 1,
+        "resources": [f"{origin}/v1/clean", f"{origin}/v1/inspect"],
+    }
+
+
 @app.get("/.well-known/x402.json")
 def x402_manifest() -> dict:
     info = get_payment_info()
@@ -419,14 +460,14 @@ def demo_clean_endpoint(payload: CleanRequest, _caller: str = Depends(verify_dem
     return _run_clean(payload, raw)
 
 
-@app.post("/v1/clean")
+@app.post("/v1/clean", openapi_extra=openapi_x_payment_info("0.02"))
 def clean_json_endpoint(payload: CleanRequest, _caller: str = Depends(verify_access)) -> dict:
     raw = payload.csv_text.encode("utf-8")
     _check_size(raw)
     return _run_clean(payload, raw)
 
 
-@app.post("/v1/inspect")
+@app.post("/v1/inspect", openapi_extra=openapi_x_payment_info("0.02"))
 def inspect_json_endpoint(payload: CleanRequest, _caller: str = Depends(verify_access)) -> dict:
     raw = payload.csv_text.encode("utf-8")
     _check_size(raw)
