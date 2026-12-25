@@ -19,15 +19,22 @@ import urllib.request
 from typing import Any
 
 KEY_PREFIX = "csvdoc_v1."
+ACCEPTED_KEY_PREFIXES = ("suite_v1.", "atbx_v1.", "adfg_v1.", "csvdoc_v1.", "p2md_v1.", "lstr_v1.")
 DEFAULT_PACK_PRICE_USD = "10.00"
-DEFAULT_PACK_NAME = "CSV Doctor Pro — 10,000 API Credits (1 Year Access)"
+DEFAULT_PACK_NAME = "All-45-Tools API Suite — Pro Pass (1 Year, CSV Doctor + 44 More Tools)"
 DEFAULT_PACK_TTL_DAYS = 365
+PAYPAL_TIERS: dict[str, tuple[str, int, str]] = {
+    "starter": ("3.00", 30, "All-45-Tools API Suite — Starter Pass (30 Days, All 5 Services)"),
+    "pro": ("10.00", 365, "All-45-Tools API Suite — Pro Pass (1 Year, All 5 Services)"),
+    "agency": ("29.00", 365, "All-45-Tools API Suite — Agency Pass (1 Year, 5x Rate Limit, All 5 Services)"),
+}
 
 BASE_RPC_URL = os.getenv("BASE_RPC_URL", "https://mainnet.base.org")
 BASE_USDC_CONTRACT = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 ERC20_TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 MIN_USDC_STARTER = 1.0
 MIN_USDC_PRO = 10.0
+MIN_USDC_AGENCY = 25.0
 
 
 def get_paypal_env() -> str:
@@ -95,13 +102,16 @@ def issue_signed_api_key(order_id: str, tier: str = "pro10k", ttl_days: int = DE
 
 
 def verify_signed_api_key(token: str) -> dict[str, Any] | None:
-    """Verify an HMAC-signed csvdoc_v1.* key in constant time. Returns payload dict if valid, else None."""
-    if not token or not token.startswith(KEY_PREFIX):
+    """Verify an HMAC-signed suite/service key in constant time. Returns payload dict if valid, else None."""
+    if not token:
+        return None
+    matched_prefix = next((p for p in ACCEPTED_KEY_PREFIXES if token.startswith(p)), None)
+    if not matched_prefix:
         return None
     secret = _get_signing_secret()
     if not secret:
         return None
-    body = token[len(KEY_PREFIX) :]
+    body = token[len(matched_prefix) :]
     if "." not in body:
         return None
     payload_b64, sig_b64 = body.split(".", 1)
@@ -143,15 +153,19 @@ def fetch_paypal_oauth_token(client_id: str | None = None, client_secret: str | 
     return str(token)
 
 
-def create_paypal_order(return_url: str, cancel_url: str) -> dict[str, Any]:
-    """Create a PayPal Orders v2 checkout order for the $10 API credits pack."""
+def create_paypal_order(return_url: str, cancel_url: str, tier: str = "pro") -> dict[str, Any]:
+    """Create a PayPal Orders v2 checkout order for Starter ($3), Pro ($10), or Agency ($29)."""
+    tkey = (tier or "pro").strip().lower()
+    if tkey not in PAYPAL_TIERS:
+        tkey = "pro"
+    tier_amt, ttl_days, desc = PAYPAL_TIERS[tkey]
+    amount_str = get_pack_price_usd() if tkey == "pro" else tier_amt
     access_token = fetch_paypal_oauth_token()
-    amount_str = get_pack_price_usd()
     body = {
         "intent": "CAPTURE",
         "purchase_units": [
             {
-                "description": DEFAULT_PACK_NAME,
+                "description": desc,
                 "amount": {
                     "currency_code": "USD",
                     "value": amount_str,
@@ -161,7 +175,7 @@ def create_paypal_order(return_url: str, cancel_url: str) -> dict[str, Any]:
         "payment_source": {
             "paypal": {
                 "experience_context": {
-                    "brand_name": "CSV Doctor API",
+                    "brand_name": "CSV Doctor — 45-Tool API Suite",
                     "landing_page": "LOGIN",
                     "user_action": "PAY_NOW",
                     "return_url": return_url,
@@ -177,7 +191,7 @@ def create_paypal_order(return_url: str, cancel_url: str) -> dict[str, Any]:
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "csv-doctor-api/0.3",
+            "User-Agent": "csv-doctor-api/0.7",
         },
         method="POST",
     )
@@ -192,6 +206,8 @@ def create_paypal_order(return_url: str, cancel_url: str) -> dict[str, Any]:
     return {
         "order_id": order.get("id"),
         "status": order.get("status"),
+        "tier": tkey,
+        "valid_days": ttl_days,
         "environment": get_paypal_env(),
         "amount_usd": amount_str,
         "approve_url": approve_url,
@@ -199,7 +215,7 @@ def create_paypal_order(return_url: str, cancel_url: str) -> dict[str, Any]:
 
 
 def capture_paypal_order(order_id: str) -> dict[str, Any]:
-    """Capture an approved PayPal order, verify >= expected USD completed, and issue a signed API key."""
+    """Capture an approved PayPal order, verify >= $3.00 USD completed, and issue an All-45-Tools key."""
     clean_id = order_id.strip()
     if not clean_id or not all(c.isalnum() or c in "-_" for c in clean_id):
         raise ValueError("Invalid PayPal order_id format.")
@@ -212,7 +228,7 @@ def capture_paypal_order(order_id: str) -> dict[str, Any]:
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "csv-doctor-api/0.3",
+            "User-Agent": "csv-doctor-api/0.7",
         },
         method="POST",
     )
@@ -222,8 +238,6 @@ def capture_paypal_order(order_id: str) -> dict[str, Any]:
     if result.get("status") != "COMPLETED":
         raise ValueError(f"PayPal order not completed (status={result.get('status')}).")
 
-    # Verify captured USD amount meets pack minimum
-    expected_min = float(get_pack_price_usd())
     captured_amount = 0.0
     captured_currency = ""
     for pu in result.get("purchase_units") or []:
@@ -233,21 +247,31 @@ def capture_paypal_order(order_id: str) -> dict[str, Any]:
                 captured_currency = str(amt.get("currency_code") or "")
                 captured_amount += float(amt.get("value") or 0.0)
 
-    if captured_currency != "USD" or captured_amount + 1e-6 < expected_min:
+    if captured_currency != "USD" or captured_amount + 1e-6 < 3.0:
         raise ValueError(
-            f"Captured payment verification failed: expected >= {expected_min:.2f} USD, "
+            f"Captured payment verification failed: expected >= 3.00 USD, "
             f"got {captured_amount:.2f} {captured_currency or 'UNKNOWN'}."
         )
 
-    api_key = issue_signed_api_key(order_id=clean_id, tier="pro10k")
+    if captured_amount + 1e-6 >= 29.0:
+        tier, ttl_days = "agency", 365
+    elif captured_amount + 1e-6 >= 10.0:
+        tier, ttl_days = "pro10k", 365
+    else:
+        tier, ttl_days = "starter", 30
+
+    api_key = issue_signed_api_key(order_id=clean_id, tier=tier, ttl_days=ttl_days)
     return {
         "status": "COMPLETED",
         "environment": get_paypal_env(),
         "order_id": clean_id,
+        "tier": tier,
+        "valid_days": ttl_days,
+        "scope": "all_45_tools_across_5_services",
         "amount_usd": f"{captured_amount:.2f}",
         "api_key": api_key,
         "header_name": "X-API-Key",
-        "note": "Save your API key now! Pass it in the X-API-Key header on POST /v1/clean, /v1/clean/file, and /v1/inspect.",
+        "note": "Save your API key now! This single X-API-Key unlocks ALL 45 tools across all 5 services.",
     }
 
 
@@ -300,7 +324,9 @@ def verify_base_usdc_tx_and_issue_key(tx_hash: str) -> dict[str, Any]:
             f"(minimum {MIN_USDC_STARTER:.2f} USDC for Starter or {MIN_USDC_PRO:.2f} USDC for Pro)."
         )
 
-    if usdc_amount + 1e-6 >= MIN_USDC_PRO:
+    if usdc_amount + 1e-6 >= MIN_USDC_AGENCY:
+        tier, ttl_days = "usdc_agency", 365
+    elif usdc_amount + 1e-6 >= MIN_USDC_PRO:
         tier, ttl_days = "usdc_pro", 365
     else:
         tier, ttl_days = "usdc_starter", 30

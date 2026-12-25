@@ -32,7 +32,7 @@ SOLANA_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 DEFAULT_SOLANA_FEE_PAYER = "CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww"
 
 DEFAULT_FACILITATOR_URL = "https://facilitator.payai.network"
-DEFAULT_PRICE_ATOMIC = "20000"  # $0.02 USDC (6 decimals)
+DEFAULT_PRICE_ATOMIC = "10000"  # $0.01 USDC (6 decimals)
 
 _fee_payer_cache: tuple[str, float] | None = None
 
@@ -127,7 +127,7 @@ def build_payment_required_offer(request: Request, spec: X402RouteSpec) -> dict[
     accepts = build_accepts(spec.price_atomic, spec.max_timeout_seconds)
     return {
         "x402Version": 2,
-        "error": "Payment Required",
+        "error": "Payment Required — pay per call via x402 USDC (Base/Solana) or unlock ALL 45 tools ($3/$10/$29) at https://csndrdre.github.io/agent-toolbox-mcp/",
         "resource": {
             "url": full_url,
             "description": spec.description,
@@ -213,7 +213,7 @@ def verify_and_settle_x402_header(header_val: str, accepts: list[dict[str, Any]]
     return settle
 
 
-def openapi_x_payment_info(price_usd: str = "0.02") -> dict[str, Any]:
+def openapi_x_payment_info(price_usd: str = "0.01") -> dict[str, Any]:
     return {
         "x-payment-info": {
             "protocols": ["x402"],
