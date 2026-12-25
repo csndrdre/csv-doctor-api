@@ -113,14 +113,28 @@ def verify_demo_access(request: Request) -> str:
     return caller_id
 
 
+def extract_api_key(request: Request, x_api_key: str | None = None) -> str | None:
+    if x_api_key and x_api_key.strip():
+        return x_api_key.strip()
+    hdr = request.headers.get("x-api-key")
+    if hdr and hdr.strip():
+        return hdr.strip()
+    auth = request.headers.get("authorization") or ""
+    if auth.lower().startswith("bearer "):
+        tok = auth[7:].strip()
+        if tok:
+            return tok
+    return None
+
+
 def has_valid_alt_auth(request: Request) -> bool:
-    """True when caller presents valid RapidAPI proxy secret, static X-API-Key, or signed key."""
+    """True when caller presents valid RapidAPI proxy secret, static X-API-Key, Bearer token, or signed key."""
     rapid_secret = os.getenv("RAPIDAPI_PROXY_SECRET", "").strip()
     valid_keys = [k.strip() for k in os.getenv("API_KEYS", "").split(",") if k.strip()]
     signed_enabled = is_paypal_configured() or bool(os.getenv("TOKEN_SIGNING_SECRET", "").strip())
 
     hdr_rapid = request.headers.get("x-rapidapi-proxy-secret")
-    hdr_key = request.headers.get("x-api-key")
+    hdr_key = extract_api_key(request)
     if rapid_secret and hdr_rapid and hmac.compare_digest(hdr_rapid, rapid_secret):
         return True
     if valid_keys and hdr_key and any(hmac.compare_digest(hdr_key, vk) for vk in valid_keys):
@@ -142,6 +156,7 @@ def verify_access(
         _enforce_rate_limit(caller_id, rpm)
         return caller_id
 
+    key_val = extract_api_key(request, x_api_key)
     rapid_secret = os.getenv("RAPIDAPI_PROXY_SECRET", "").strip()
     valid_keys = [k.strip() for k in os.getenv("API_KEYS", "").split(",") if k.strip()]
     signed_enabled = is_paypal_configured() or bool(os.getenv("TOKEN_SIGNING_SECRET", "").strip())
@@ -154,14 +169,14 @@ def verify_access(
         if rapid_secret and x_rapidapi_proxy_secret and hmac.compare_digest(x_rapidapi_proxy_secret, rapid_secret):
             authorized = True
             caller_id = f"rapidapi:{x_rapidapi_user or 'anon'}"
-        if not authorized and valid_keys and x_api_key:
+        if not authorized and valid_keys and key_val:
             for vk in valid_keys:
-                if hmac.compare_digest(x_api_key, vk):
+                if hmac.compare_digest(key_val, vk):
                     authorized = True
                     caller_id = f"apikey:{vk[:8]}"
                     break
-        if not authorized and signed_enabled and x_api_key:
-            claims = verify_signed_api_key(x_api_key)
+        if not authorized and signed_enabled and key_val:
+            claims = verify_signed_api_key(key_val)
             if claims:
                 authorized = True
                 caller_id = f"paypal:{claims.get('ord', 'user')}"
@@ -174,13 +189,13 @@ def verify_access(
                     status_code=402,
                     detail={
                         "error": "Payment or API key required",
-                        "hint": "Provide X-API-Key, unlock all 45 tools ($3/$10/$29) via PayPal at https://csndrdre.github.io/agent-toolbox-mcp/, subscribe via RapidAPI, or pay Base USDC.",
+                        "hint": "Provide X-API-Key / Bearer token, unlock all 45 tools ($3/$10/$29) via PayPal at https://csndrdre.github.io/agent-toolbox-mcp/, subscribe via RapidAPI, or pay Base USDC.",
                         "payment": get_payment_info(),
                     },
                 )
             raise HTTPException(
                 status_code=401,
-                detail="Unauthorized. Provide a valid X-API-Key or route through RapidAPI.",
+                detail="Unauthorized. Provide a valid X-API-Key / Bearer token or route through RapidAPI.",
             )
     else:
         client_host = request.client.host if request.client else "local"

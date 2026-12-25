@@ -35,11 +35,12 @@ from app.security import (
     verify_access,
     verify_demo_access,
 )
+from app.mcp_http import McpPromptDef, McpToolDef, mount_mcp_http
 from app.x402 import X402PaymentMiddleware, X402RouteSpec, openapi_x_payment_info
 
 app = FastAPI(
     title="CSV Doctor Micro-API",
-    version="0.7.0",
+    version="0.8.0",
     description=(
         "Deterministically normalize and repair messy CSV/TSV files into clean RFC-4180 CSV and typed JSON. "
         "Takes raw csv_text (or file upload) with options for delimiter, date_order, header_style, and redact_pii. "
@@ -79,7 +80,7 @@ app.add_middleware(
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"],
+    expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "Mcp-Session-Id"],
 )
 
 STOREFRONT_URL = "https://csndrdre.github.io/agent-toolbox-mcp/"
@@ -378,7 +379,8 @@ def llms_txt(request: Request) -> str:
         f"- Base Mainnet USDC payTo: {pay_base}\n"
         f"- Solana Mainnet USDC payTo: {pay_sol}\n"
         f"- Self-Serve Unified 45-Tool Pass: PayPal ($3 Starter / $10 Pro / $29 Agency) or Base USDC ($1 / $10 / $25) at {origin}/\n"
-        "- MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
+        f"- Remote Streamable HTTP MCP Endpoint: {origin}/mcp\n"
+        "- Local stdio MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
     )
 
 
@@ -588,3 +590,37 @@ async def clean_file_endpoint(
         "records": res.records,
         "clean_csv": res.clean_csv,
     }
+
+
+def _mcp_csv_clean(a: dict, max_bytes: int | None = None) -> dict:
+    req = CleanRequest(**a)
+    raw = req.csv_text.encode("utf-8")
+    _check_size(raw, limit_override=max_bytes)
+    return _run_clean(req, raw)
+
+
+def _mcp_csv_inspect(a: dict) -> dict:
+    req = CleanRequest(**a)
+    raw = req.csv_text.encode("utf-8")
+    _check_size(raw)
+    res = clean_csv_bytes(raw, CleanOptions(delimiter=req.delimiter, header_style=req.header_style, date_order=req.date_order, redact_pii=True, has_header=req.has_header))
+    return {"encoding_detected": res.encoding_detected, "delimiter_detected": res.delimiter_detected, "headers": res.headers, "schema": res.schema, "stats": res.stats, "recommended_fixes": res.fixes_applied}
+
+
+mount_mcp_http(
+    app,
+    server_name="csv-doctor-api",
+    server_version=app.version,
+    price_label="$0.01",
+    tools=[
+        McpToolDef("list_payment_options", "List Payment & Unified Key Options", "Return $3/$10/$29 unified 45-tool checkout, x402 Base/Solana USDC pricing, and RapidAPI details.", {"type": "object", "properties": {}}, lambda _a: get_payment_info(), x402_path=None),
+        McpToolDef("demo_csv_clean", "Free CSV Cleaner Sandbox (<=8 KB)", "Deterministically repair messy CSV/TSV snippets (<=8 KB) into clean RFC-4180 CSV + typed JSON for free without an API key.", X402_ROUTES[("POST", "/v1/clean")].input_schema, lambda a: _mcp_csv_clean(a, max_bytes=DEMO_MAX_BYTES), x402_path=None),
+        McpToolDef("csv_clean", "Clean & Normalize Messy CSV/TSV (Up to 5 MB)", X402_ROUTES[("POST", "/v1/clean")].description, X402_ROUTES[("POST", "/v1/clean")].input_schema, _mcp_csv_clean, x402_path="/v1/clean"),
+        McpToolDef("csv_inspect", "Audit CSV/TSV Schema & Data Quality", X402_ROUTES[("POST", "/v1/inspect")].description, X402_ROUTES[("POST", "/v1/inspect")].input_schema, _mcp_csv_inspect, x402_path="/v1/inspect"),
+    ],
+    x402_routes=X402_ROUTES,
+    prompts=[
+        McpPromptDef("clean_and_audit_vendor_csv", "Inspect and clean a messy vendor CSV export with EU/US currency and PII redaction.", [{"name": "csv_text", "description": "Raw messy CSV text", "required": True}], lambda a: f"Call csv_inspect and csv_clean (redact_pii=true) on this CSV and report all applied fixes:\n\n{a.get('csv_text', '')}"),
+    ],
+    llms_builder=llms_txt,
+)

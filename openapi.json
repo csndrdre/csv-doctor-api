@@ -3,7 +3,7 @@
   "info": {
     "title": "CSV Doctor Micro-API",
     "description": "Deterministically normalize and repair messy CSV/TSV files into clean RFC-4180 CSV and typed JSON. Takes raw csv_text (or file upload) with options for delimiter, date_order, header_style, and redact_pii. Fixes broken encodings, mixed delimiters, EU/US currencies, dates, ragged rows, and duplicates. For pure schema validation without repair, use a CSV validator instead.",
-    "version": "0.7.0"
+    "version": "0.8.0"
   },
   "paths": {
     "/health": {
