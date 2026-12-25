@@ -1,6 +1,7 @@
 """
-Auth (RapidAPI proxy secret + direct API keys), HTTP 402 Base USDC payment discovery,
-payload caps, and sliding-window rate limiters for CSV Doctor Micro-API.
+Auth (RapidAPI proxy secret + direct API keys + HMAC-signed PayPal keys),
+HTTP 402 payment discovery (PayPal + Base USDC + RapidAPI), payload caps,
+and sliding-window rate limiters for CSV Doctor Micro-API.
 """
 
 from __future__ import annotations
@@ -11,6 +12,8 @@ import time
 from collections import defaultdict, deque
 from typing import Any
 from fastapi import Header, HTTPException, Request
+
+from app.billing import get_pack_price_usd, get_paypal_env, is_paypal_configured, verify_signed_api_key
 
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))  # 5 MB default
 DEMO_MAX_BYTES = 8 * 1024  # 8 KB cap for public homepage playground
@@ -23,28 +26,36 @@ _buckets: dict[str, deque[float]] = defaultdict(deque)
 
 
 def get_auth_mode() -> str:
-    has_rapid = bool(os.getenv("RAPIDAPI_PROXY_SECRET", "").strip())
-    has_keys = bool(os.getenv("API_KEYS", "").strip())
-    if has_rapid and has_keys:
-        return "rapidapi+apikey"
-    if has_rapid:
-        return "rapidapi"
-    if has_keys:
-        return "apikey"
-    return "open-dev"
+    parts: list[str] = []
+    if os.getenv("RAPIDAPI_PROXY_SECRET", "").strip():
+        parts.append("rapidapi")
+    if os.getenv("API_KEYS", "").strip():
+        parts.append("apikey")
+    if is_paypal_configured() or os.getenv("TOKEN_SIGNING_SECRET", "").strip():
+        parts.append("paypal-signed")
+    return "+".join(parts) if parts else "open-dev"
 
 
 def get_payment_info() -> dict[str, Any]:
     pay_to_base = os.getenv("PAY_TO_BASE_ADDRESS", "").strip()
     rapidapi_url = os.getenv("RAPIDAPI_LISTING_URL", "").strip()
     price_usd = os.getenv("PRICE_PER_CALL_USD", "0.005")
+    pack_price = get_pack_price_usd()
     info: dict[str, Any] = {
-        "pricing_model": "subscription_or_usdc_credits",
+        "pricing_model": "paypal_instant_key_or_subscription_or_usdc",
         "rapidapi_url": rapidapi_url or None,
+        "paypal_checkout": {
+            "enabled": is_paypal_configured(),
+            "environment": get_paypal_env(),
+            "pack_price_usd": pack_price,
+            "create_order_endpoint": "/v1/billing/paypal/create-order",
+            "capture_order_endpoint": "/v1/billing/paypal/capture-order",
+        },
         "tiers": [
             {"name": "Basic (Free)", "price_usd_month": 0, "requests_per_month": 100},
-            {"name": "Pro", "price_usd_month": 9, "requests_per_month": 10000},
-            {"name": "Ultra", "price_usd_month": 29, "requests_per_month": 100000},
+            {"name": "Pro Instant Pack (PayPal)", "price_usd_one_time": float(pack_price), "requests_included": 10000},
+            {"name": "Pro (RapidAPI)", "price_usd_month": 9, "requests_per_month": 10000},
+            {"name": "Ultra (RapidAPI)", "price_usd_month": 29, "requests_per_month": 100000},
         ],
     }
     if pay_to_base:
@@ -57,7 +68,7 @@ def get_payment_info() -> dict[str, Any]:
             "decimals": 6,
             "pay_to": pay_to_base,
             "price_per_call_usd": price_usd,
-            "credit_pack_example": "Send 5 USDC on Base Mainnet for 5,000 API calls (email or open issue with tx hash for key provisioning).",
+            "credit_pack_example": "Send 10 USDC on Base Mainnet for 10,000 API calls.",
         }
     return info
 
@@ -98,10 +109,11 @@ def verify_access(
 ) -> str:
     rapid_secret = os.getenv("RAPIDAPI_PROXY_SECRET", "").strip()
     valid_keys = [k.strip() for k in os.getenv("API_KEYS", "").split(",") if k.strip()]
+    signed_enabled = is_paypal_configured() or bool(os.getenv("TOKEN_SIGNING_SECRET", "").strip())
 
     caller_id: str | None = None
 
-    if rapid_secret or valid_keys:
+    if rapid_secret or valid_keys or signed_enabled:
         authorized = False
         if rapid_secret and x_rapidapi_proxy_secret and hmac.compare_digest(x_rapidapi_proxy_secret, rapid_secret):
             authorized = True
@@ -112,14 +124,19 @@ def verify_access(
                     authorized = True
                     caller_id = f"apikey:{vk[:8]}"
                     break
+        if not authorized and signed_enabled and x_api_key:
+            claims = verify_signed_api_key(x_api_key)
+            if claims:
+                authorized = True
+                caller_id = f"paypal:{claims.get('ord', 'user')}"
         if not authorized:
             pay_to_base = os.getenv("PAY_TO_BASE_ADDRESS", "").strip()
-            if pay_to_base:
+            if pay_to_base or is_paypal_configured():
                 raise HTTPException(
                     status_code=402,
                     detail={
                         "error": "Payment or API key required",
-                        "hint": "Provide X-API-Key, subscribe via RapidAPI, or purchase credits with Base Mainnet USDC.",
+                        "hint": "Provide X-API-Key, purchase instant $10 access via PayPal at /, subscribe via RapidAPI, or pay Base USDC.",
                         "payment": get_payment_info(),
                     },
                 )

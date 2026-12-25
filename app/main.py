@@ -1,20 +1,28 @@
 """
-CSV Doctor Micro-API (Phase 3 High-Margin Active Income).
+CSV Doctor Micro-API v0.3.0 (Phase 3 High-Margin Active Income).
 
 FastAPI service that repairs broken CSV/TSV files into clean RFC-4180 CSV or typed JSON
 with automatic encoding detection, delimiter sniffing, currency/date normalization,
 header standardization, ragged-row repair, optional PII redaction, interactive demo
-playground, and RapidAPI + Base USDC payment discovery.
+playground, and self-serve $10 PayPal Checkout + RapidAPI + Base USDC payment discovery.
 """
 
 from __future__ import annotations
 
 import os
+import urllib.error
 from typing import Literal
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
+from app.billing import (
+    capture_paypal_order,
+    create_paypal_order,
+    get_pack_price_usd,
+    get_paypal_env,
+    is_paypal_configured,
+)
 from app.cleaner import CleanOptions, DateOrder, HeaderStyle, clean_csv_bytes
 from app.security import (
     DEMO_MAX_BYTES,
@@ -27,7 +35,7 @@ from app.security import (
 
 app = FastAPI(
     title="CSV Doctor Micro-API",
-    version="0.2.0",
+    version="0.3.0",
     description=(
         "Deterministic normalization for messy CSV/TSV exports: auto-detect encoding & delimiter, "
         "repair ragged rows, parse US/EU currencies & accounting negatives, standardize dates to ISO-8601, "
@@ -53,34 +61,54 @@ class CleanRequest(BaseModel):
     include_clean_csv: bool = True
 
 
-LANDING_HTML = """<!doctype html>
+class CaptureOrderRequest(BaseModel):
+    order_id: str = Field(..., description="PayPal order ID returned after buyer approval")
+
+
+def _build_landing_html() -> str:
+    pp_enabled = is_paypal_configured()
+    pp_env = get_paypal_env()
+    pack_price = get_pack_price_usd()
+    env_badge = " (Sandbox Test Mode)" if pp_env == "SANDBOX" else ""
+    buy_btn_html = (
+        f'<button class="btn paypal" id="buyBtn" onclick="buyWithPayPal()">'
+        f'Buy Instant API Key — ${pack_price} via PayPal{env_badge}</button>'
+        if pp_enabled
+        else '<a class="btn sec" href="/pricing">View Pricing &amp; USDC / RapidAPI Access</a>'
+    )
+    return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CSV Doctor Micro-API — Messy CSV/TSV Normalizer</title>
   <style>
-    :root { --bg: #0b1020; --card: #131a2e; --border: #253052; --text: #e6ecf8; --muted: #93a3c7; --accent: #3b82f6; --ok: #10b981; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.55; }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 36px 20px 64px; }
-    h1 { margin: 0 0 8px; font-size: 2rem; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); margin: 0 0 24px; max-width: 720px; }
-    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 28px; }
-    a.btn, button.btn { display: inline-block; background: var(--accent); color: #fff; border: 0; text-decoration: none; padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.95rem; }
-    a.btn.sec { background: var(--card); border: 1px solid var(--border); color: var(--text); }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
-    .card h2 { margin: 0 0 10px; font-size: 1.05rem; }
-    textarea { width: 100%; min-height: 210px; background: #090d1a; color: #dbeafe; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; resize: vertical; }
-    pre { margin: 0; background: #090d1a; border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-x: auto; max-height: 270px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; color: #d1fae5; }
-    .opts { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 12px 0; font-size: 0.9rem; color: var(--muted); }
-    select { background: #090d1a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
-    .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-    .pill { font-size: 12px; background: rgba(16,185,129,0.14); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.3); padding: 3px 8px; border-radius: 999px; }
-    .foot { margin-top: 28px; color: var(--muted); font-size: 0.9rem; }
-    code { background: #1e293b; padding: 2px 6px; border-radius: 4px; color: #93c5fd; }
+    :root {{ --bg: #0b1020; --card: #131a2e; --border: #253052; --text: #e6ecf8; --muted: #93a3c7; --accent: #3b82f6; --ok: #10b981; --pp: #0070ba; }}
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.55; }}
+    .wrap {{ max-width: 980px; margin: 0 auto; padding: 36px 20px 64px; }}
+    h1 {{ margin: 0 0 8px; font-size: 2rem; letter-spacing: -0.02em; }}
+    .sub {{ color: var(--muted); margin: 0 0 22px; max-width: 740px; }}
+    .actions {{ display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }}
+    a.btn, button.btn {{ display: inline-block; background: var(--accent); color: #fff; border: 0; text-decoration: none; padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.95rem; }}
+    a.btn.sec {{ background: var(--card); border: 1px solid var(--border); color: var(--text); }}
+    button.btn.paypal {{ background: var(--pp); }}
+    .banner {{ display: none; background: rgba(16,185,129,0.14); border: 1px solid rgba(16,185,129,0.4); color: #d1fae5; padding: 16px; border-radius: 10px; margin-bottom: 22px; }}
+    .banner.err {{ background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.4); color: #fecaca; }}
+    .keybox {{ background: #090d1a; border: 1px solid var(--border); padding: 10px 12px; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; word-break: break-all; margin-top: 8px; color: #fde68a; }}
+    .grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }}
+    @media (max-width: 820px) {{ .grid {{ grid-template-columns: 1fr; }} }}
+    .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }}
+    .card h2 {{ margin: 0 0 10px; font-size: 1.05rem; }}
+    textarea {{ width: 100%; min-height: 210px; background: #090d1a; color: #dbeafe; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; resize: vertical; }}
+    pre {{ margin: 0; background: #090d1a; border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-x: auto; max-height: 270px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; color: #d1fae5; }}
+    .opts {{ display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 12px 0; font-size: 0.9rem; color: var(--muted); }}
+    select {{ background: #090d1a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }}
+    .pills {{ display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }}
+    .pill {{ font-size: 12px; background: rgba(16,185,129,0.14); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.3); padding: 3px 8px; border-radius: 999px; }}
+    .buycard {{ margin-top: 22px; background: linear-gradient(135deg, #131a2e, #182342); border: 1px solid #2d3e6e; border-radius: 12px; padding: 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }}
+    .foot {{ margin-top: 24px; color: var(--muted); font-size: 0.9rem; }}
+    code {{ background: #1e293b; padding: 2px 6px; border-radius: 4px; color: #93c5fd; }}
   </style>
 </head>
 <body>
@@ -93,9 +121,11 @@ LANDING_HTML = """<!doctype html>
       <a class="btn sec" href="/health">Health (/health)</a>
     </div>
 
+    <div id="payBanner" class="banner"></div>
+
     <div class="grid">
       <div class="card">
-        <h2>1. Paste Messy CSV / TSV (Live Free Demo &le; 8 KB)</h2>
+        <h2>1. Paste Messy CSV / TSV (Free Live Demo &le; 8 KB)</h2>
         <textarea id="inp"> First Name ; Order-Date ; Amount (EUR) ; Contact ; Active
  Alice ; 25/12/2026 ; 1.234,50 € ; alice@example.com ; yes
  Alice ; 25/12/2026 ; 1.234,50 € ; alice@example.com ; yes
@@ -120,41 +150,98 @@ LANDING_HTML = """<!doctype html>
       </div>
     </div>
 
+    <div class="buycard">
+      <div>
+        <strong style="font-size:1.05rem;">Need Production Access (up to 5 MB files, 60 req/min)?</strong>
+        <div style="color:#93a3c7; font-size:0.92rem; margin-top:4px;">Instant signed API key issued automatically after PayPal checkout (10,000 calls / 1-year access), or pay via Base Mainnet USDC.</div>
+      </div>
+      <div>{buy_btn_html}</div>
+    </div>
+
     <div class="foot">
       <strong>Production Endpoints:</strong>
       <code>POST /v1/clean</code> &middot;
-      <code>POST /v1/clean/file</code> (handles Windows-1252 &amp; UTF-8 BOM uploads up to 5 MB) &middot;
+      <code>POST /v1/clean/file</code> &middot;
       <code>POST /v1/inspect</code> &middot;
       <code>GET /.well-known/x402.json</code>
     </div>
   </div>
   <script>
-    async function runDemo() {
+    async function runDemo() {{
       const btn = document.getElementById('runBtn');
       const out = document.getElementById('out');
       const fixes = document.getElementById('fixes');
       btn.disabled = true; btn.textContent = 'Cleaning...';
-      try {
-        const res = await fetch('/v1/demo/clean', {
+      try {{
+        const res = await fetch('/v1/demo/clean', {{
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          headers: {{ 'Content-Type': 'application/json' }},
+          body: JSON.stringify({{
             csv_text: document.getElementById('inp').value,
             date_order: document.getElementById('dateOrder').value,
             header_style: document.getElementById('headerStyle').value,
             redact_pii: document.getElementById('redactPii').checked
-          })
-        });
+          }})
+        }});
         const data = await res.json();
-        if (!res.ok) { out.textContent = JSON.stringify(data, null, 2); fixes.innerHTML = ''; return; }
+        if (!res.ok) {{ out.textContent = JSON.stringify(data, null, 2); fixes.innerHTML = ''; return; }}
         fixes.innerHTML = (data.fixes_applied || []).map(f => '<span class="pill">' + f + '</span>').join('');
-        out.textContent = JSON.stringify({ stats: data.stats, records: data.records, clean_csv: data.clean_csv }, null, 2);
-      } catch (e) {
+        out.textContent = JSON.stringify({{ stats: data.stats, records: data.records, clean_csv: data.clean_csv }}, null, 2);
+      }} catch (e) {{
         out.textContent = 'Error: ' + e;
-      } finally {
+      }} finally {{
         btn.disabled = false; btn.textContent = 'Clean CSV Now';
-      }
-    }
+      }}
+    }}
+
+    async function buyWithPayPal() {{
+      const btn = document.getElementById('buyBtn');
+      const banner = document.getElementById('payBanner');
+      btn.disabled = true; btn.textContent = 'Creating PayPal Checkout...';
+      try {{
+        const res = await fetch('/v1/billing/paypal/create-order', {{ method: 'POST' }});
+        const data = await res.json();
+        if (!res.ok || !data.approve_url) {{
+          banner.className = 'banner err'; banner.style.display = 'block';
+          banner.textContent = 'PayPal checkout error: ' + JSON.stringify(data);
+          return;
+        }}
+        window.location.href = data.approve_url;
+      }} catch (e) {{
+        banner.className = 'banner err'; banner.style.display = 'block';
+        banner.textContent = 'Network error: ' + e;
+      }} finally {{
+        btn.disabled = false;
+      }}
+    }}
+
+    (async function handlePayPalReturn() {{
+      const params = new URLSearchParams(window.location.search);
+      const orderId = params.get('token');
+      if (params.get('paypal_return') === '1' && orderId) {{
+        const banner = document.getElementById('payBanner');
+        banner.style.display = 'block';
+        banner.textContent = 'Finalizing PayPal payment and issuing your API key...';
+        try {{
+          const res = await fetch('/v1/billing/paypal/capture-order', {{
+            method: 'POST',
+            headers: {{ 'Content-Type': 'application/json' }},
+            body: JSON.stringify({{ order_id: orderId }})
+          }});
+          const data = await res.json();
+          if (!res.ok) {{
+            banner.className = 'banner err';
+            banner.textContent = 'Payment capture error: ' + JSON.stringify(data);
+            return;
+          }}
+          banner.innerHTML = '<strong>Payment confirmed ($' + data.amount_usd + ' USD, Order ' + data.order_id + ')!</strong> Save your production <code>X-API-Key</code> now:<div class="keybox">' + data.api_key + '</div>';
+          window.history.replaceState({{}}, document.title, '/');
+        }} catch (e) {{
+          banner.className = 'banner err';
+          banner.textContent = 'Capture error: ' + e;
+        }}
+      }}
+    }})();
   </script>
 </body>
 </html>"""
@@ -162,16 +249,18 @@ LANDING_HTML = """<!doctype html>
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def landing() -> str:
-    return LANDING_HTML
+    return _build_landing_html()
 
 
 @app.get("/health")
-def health() -> dict[str, str | int]:
+def health() -> dict[str, str | int | bool]:
     return {
         "status": "ok",
         "service": "csv-doctor-api",
         "version": app.version,
         "auth_mode": get_auth_mode(),
+        "paypal_checkout_enabled": is_paypal_configured(),
+        "paypal_environment": get_paypal_env() if is_paypal_configured() else "disabled",
         "max_upload_bytes": int(os.getenv("MAX_UPLOAD_BYTES", str(MAX_UPLOAD_BYTES))),
     }
 
@@ -194,6 +283,35 @@ def x402_manifest() -> dict:
         ],
         "payment": info,
     }
+
+
+@app.post("/v1/billing/paypal/create-order")
+def paypal_create_order_endpoint(request: Request) -> dict:
+    if not is_paypal_configured():
+        raise HTTPException(status_code=503, detail="PayPal checkout is not configured on this server yet.")
+    base_url = str(request.base_url).rstrip("/")
+    return_url = f"{base_url}/?paypal_return=1"
+    cancel_url = f"{base_url}/?paypal_cancel=1"
+    try:
+        return create_paypal_order(return_url=return_url, cancel_url=cancel_url)
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"PayPal API error ({exc.code}).") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"PayPal checkout error: {exc}") from exc
+
+
+@app.post("/v1/billing/paypal/capture-order")
+def paypal_capture_order_endpoint(payload: CaptureOrderRequest) -> dict:
+    if not is_paypal_configured():
+        raise HTTPException(status_code=503, detail="PayPal checkout is not configured on this server yet.")
+    try:
+        return capture_paypal_order(payload.order_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"PayPal capture failed ({exc.code}).") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"PayPal capture error: {exc}") from exc
 
 
 def _check_size(raw: bytes, limit_override: int | None = None) -> None:

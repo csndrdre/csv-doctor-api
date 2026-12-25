@@ -3,7 +3,7 @@
   "info": {
     "title": "CSV Doctor Micro-API",
     "description": "Deterministic normalization for messy CSV/TSV exports: auto-detect encoding & delimiter, repair ragged rows, parse US/EU currencies & accounting negatives, standardize dates to ISO-8601, deduplicate rows & headers, infer column schema, and optionally redact PII.",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/health": {
@@ -23,6 +23,9 @@
                       },
                       {
                         "type": "integer"
+                      },
+                      {
+                        "type": "boolean"
                       }
                     ]
                   },
@@ -68,6 +71,66 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response X402 Manifest  Well Known X402 Json Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/paypal/create-order": {
+      "post": {
+        "summary": "Paypal Create Order Endpoint",
+        "operationId": "paypal_create_order_endpoint_v1_billing_paypal_create_order_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Paypal Create Order Endpoint V1 Billing Paypal Create Order Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/paypal/capture-order": {
+      "post": {
+        "summary": "Paypal Capture Order Endpoint",
+        "operationId": "paypal_capture_order_endpoint_v1_billing_paypal_capture_order_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureOrderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Paypal Capture Order Endpoint V1 Billing Paypal Capture Order Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -437,6 +500,20 @@
           "file"
         ],
         "title": "Body_clean_file_endpoint_v1_clean_file_post"
+      },
+      "CaptureOrderRequest": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id",
+            "description": "PayPal order ID returned after buyer approval"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id"
+        ],
+        "title": "CaptureOrderRequest"
       },
       "CleanRequest": {
         "properties": {

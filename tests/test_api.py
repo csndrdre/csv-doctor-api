@@ -1,10 +1,13 @@
-"""Automated test suite for CSV Doctor Micro-API."""
+"""Automated test suite for CSV Doctor Micro-API (including PayPal $10 checkout & signed API keys)."""
 
 from __future__ import annotations
 
+import io
+import json
 import pytest
 from fastapi.testclient import TestClient
 
+from app import billing
 from app.main import app
 from app.security import reset_rate_limits
 
@@ -13,12 +16,20 @@ client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    monkeypatch.delenv("API_KEYS", raising=False)
-    monkeypatch.delenv("RAPIDAPI_PROXY_SECRET", raising=False)
-    monkeypatch.delenv("PAY_TO_BASE_ADDRESS", raising=False)
-    monkeypatch.delenv("RATE_LIMIT_RPM", raising=False)
-    monkeypatch.delenv("DEMO_RATE_LIMIT_RPM", raising=False)
-    monkeypatch.delenv("MAX_UPLOAD_BYTES", raising=False)
+    for var in (
+        "API_KEYS",
+        "RAPIDAPI_PROXY_SECRET",
+        "PAY_TO_BASE_ADDRESS",
+        "PAYPAL_CLIENT_ID",
+        "PAYPAL_CLIENT_SECRET",
+        "PAYPAL_ENVIRONMENT",
+        "PAYPAL_PACK_PRICE_USD",
+        "TOKEN_SIGNING_SECRET",
+        "RATE_LIMIT_RPM",
+        "DEMO_RATE_LIMIT_RPM",
+        "MAX_UPLOAD_BYTES",
+    ):
+        monkeypatch.delenv(var, raising=False)
     reset_rate_limits()
 
 
@@ -28,6 +39,7 @@ def test_health_and_landing_page():
     body = r.json()
     assert body["status"] == "ok"
     assert body["auth_mode"] == "open-dev"
+    assert body["paypal_checkout_enabled"] is False
 
     home = client.get("/")
     assert home.status_code == 200
@@ -110,22 +122,18 @@ def test_auth_rapidapi_apikey_and_http_402_base_usdc(monkeypatch):
     monkeypatch.setenv("API_KEYS", "secret-key-123")
     monkeypatch.setenv("RAPIDAPI_PROXY_SECRET", "rapid-proxy-xyz")
 
-    # Without PAY_TO_BASE_ADDRESS -> 401
     r_fail = client.post("/v1/clean", json={"csv_text": "a,b\n1,2\n"})
     assert r_fail.status_code == 401
 
-    # With PAY_TO_BASE_ADDRESS -> 402 Payment Required with Base USDC details
     monkeypatch.setenv("PAY_TO_BASE_ADDRESS", "0x314DA6322525A9fD545bA43f06c5e71fC32c061f")
     r_402 = client.post("/v1/clean", json={"csv_text": "a,b\n1,2\n"})
     assert r_402.status_code == 402
     assert r_402.json()["detail"]["payment"]["crypto_x402"]["chain_id"] == 8453
 
-    # Discovery manifest advertises Base USDC
     x402 = client.get("/.well-known/x402.json")
     assert x402.status_code == 200
     assert x402.json()["payment"]["crypto_x402"]["pay_to"] == "0x314DA6322525A9fD545bA43f06c5e71fC32c061f"
 
-    # Valid API key -> 200
     r_ok1 = client.post(
         "/v1/clean",
         json={"csv_text": "a,b\n1,2\n"},
@@ -133,7 +141,6 @@ def test_auth_rapidapi_apikey_and_http_402_base_usdc(monkeypatch):
     )
     assert r_ok1.status_code == 200
 
-    # Valid RapidAPI secret -> 200
     r_ok2 = client.post(
         "/v1/clean",
         json={"csv_text": "a,b\n1,2\n"},
@@ -142,8 +149,105 @@ def test_auth_rapidapi_apikey_and_http_402_base_usdc(monkeypatch):
     assert r_ok2.status_code == 200
 
 
+def test_signed_key_verification_and_tamper_rejection(monkeypatch):
+    monkeypatch.setenv("TOKEN_SIGNING_SECRET", "super-secret-hmac-key")
+    key = billing.issue_signed_api_key("ORDER12345", tier="pro10k", ttl_days=30)
+    assert key.startswith("csvdoc_v1.")
+    claims = billing.verify_signed_api_key(key)
+    assert claims is not None and claims["ord"] == "ORDER12345"
+
+    # Tampered signature rejected
+    tampered = key[:-1] + ("A" if key[-1] != "A" else "B")
+    assert billing.verify_signed_api_key(tampered) is None
+
+    # Expired key rejected
+    expired = billing.issue_signed_api_key("OLDORDER", ttl_days=-1)
+    assert billing.verify_signed_api_key(expired) is None
+
+    # Valid signed key authenticates /v1/clean directly
+    r_ok = client.post("/v1/clean", json={"csv_text": "a,b\n1,2\n"}, headers={"X-API-Key": key})
+    assert r_ok.status_code == 200
+
+
+def test_paypal_checkout_e2e_mocked(monkeypatch):
+    # Unconfigured -> 503
+    assert client.post("/v1/billing/paypal/create-order").status_code == 503
+
+    monkeypatch.setenv("PAYPAL_CLIENT_ID", "sandbox-client-id")
+    monkeypatch.setenv("PAYPAL_CLIENT_SECRET", "sandbox-client-secret")
+    monkeypatch.setenv("PAYPAL_ENVIRONMENT", "SANDBOX")
+    monkeypatch.setenv("PAYPAL_PACK_PRICE_USD", "10.00")
+
+    # Homepage now shows the $10 PayPal button
+    home = client.get("/")
+    assert "Buy Instant API Key — $10.00 via PayPal (Sandbox Test Mode)" in home.text
+
+    # Mock PayPal HTTP calls (token, create-order, capture-order)
+    class FakeResp:
+        def __init__(self, obj):
+            self._buf = io.BytesIO(json.dumps(obj).encode("utf-8"))
+        def read(self):
+            return self._buf.read()
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=15):
+        u = req.full_url
+        if u.endswith("/v1/oauth2/token"):
+            return FakeResp({"access_token": "A21AA_FAKE_SANDBOX_TOKEN"})
+        if u.endswith("/v2/checkout/orders"):
+            return FakeResp({
+                "id": "PAYPAL_ORD_999",
+                "status": "PAYER_ACTION_REQUIRED",
+                "links": [{"rel": "payer-action", "href": "https://www.sandbox.paypal.com/checkoutnow?token=PAYPAL_ORD_999"}],
+            })
+        if u.endswith("/v2/checkout/orders/PAYPAL_ORD_999/capture"):
+            return FakeResp({
+                "id": "PAYPAL_ORD_999",
+                "status": "COMPLETED",
+                "purchase_units": [{"payments": {"captures": [{"status": "COMPLETED", "amount": {"currency_code": "USD", "value": "10.00"}}]}}],
+            })
+        if u.endswith("/v2/checkout/orders/UNDERPAID_ORD/capture"):
+            return FakeResp({
+                "id": "UNDERPAID_ORD",
+                "status": "COMPLETED",
+                "purchase_units": [{"payments": {"captures": [{"status": "COMPLETED", "amount": {"currency_code": "USD", "value": "1.00"}}]}}],
+            })
+        raise AssertionError(f"Unexpected URL: {u}")
+
+    monkeypatch.setattr(billing.urllib.request, "urlopen", fake_urlopen)
+
+    # 1. Create $10 order
+    c_res = client.post("/v1/billing/paypal/create-order")
+    assert c_res.status_code == 200
+    c_body = c_res.json()
+    assert c_body["order_id"] == "PAYPAL_ORD_999"
+    assert c_body["amount_usd"] == "10.00"
+    assert "sandbox.paypal.com" in c_body["approve_url"]
+
+    # 2. Capture underpaid order -> rejected 400
+    bad_cap = client.post("/v1/billing/paypal/capture-order", json={"order_id": "UNDERPAID_ORD"})
+    assert bad_cap.status_code == 400
+
+    # 3. Capture real $10 order -> returns signed API key
+    cap_res = client.post("/v1/billing/paypal/capture-order", json={"order_id": "PAYPAL_ORD_999"})
+    assert cap_res.status_code == 200
+    issued_key = cap_res.json()["api_key"]
+    assert issued_key.startswith("csvdoc_v1.")
+
+    # 4. Issued key immediately unlocks POST /v1/clean!
+    clean_res = client.post(
+        "/v1/clean",
+        json={"csv_text": "Item,Price\nWidget,$10.00\n"},
+        headers={"X-API-Key": issued_key},
+    )
+    assert clean_res.status_code == 200
+    assert clean_res.json()["records"] == [{"item": "Widget", "price": 10.0}]
+
+
 def test_demo_endpoint_bounds_and_auth_bypass_isolation(monkeypatch):
-    # Even when production auth is locked down, homepage demo works within 8 KB & strict rate limit
     monkeypatch.setenv("API_KEYS", "prod-secret")
     monkeypatch.setenv("DEMO_RATE_LIMIT_RPM", "2")
 
@@ -154,7 +258,6 @@ def test_demo_endpoint_bounds_and_auth_bypass_isolation(monkeypatch):
     too_big = client.post("/v1/demo/clean", json={"csv_text": "a,b\n" + ("x,y\n" * 3000)})
     assert too_big.status_code == 413
 
-    # 3rd call within minute -> 429
     throttled = client.post("/v1/demo/clean", json={"csv_text": "a,b\n1,2\n"})
     assert throttled.status_code == 429
 
