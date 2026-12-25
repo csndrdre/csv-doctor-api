@@ -68,7 +68,9 @@ def get_payment_info() -> dict[str, Any]:
             "decimals": 6,
             "pay_to": pay_to_base,
             "price_per_call_usd": price_usd,
-            "credit_pack_example": "Send 10 USDC on Base Mainnet for 10,000 API calls.",
+            "instant_claim_endpoint": "/v1/billing/usdc/claim",
+            "starter_pack_usdc": "1.00 (30 days)",
+            "pro_pack_usdc": "10.00 (365 days)",
         }
     return info
 

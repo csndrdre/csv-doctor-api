@@ -273,3 +273,73 @@ def test_rate_limit_and_payload_cap(monkeypatch):
     assert r2.status_code == 200
     r3 = client.post("/v1/clean", json={"csv_text": "a,b\n1,2\n"})
     assert r3.status_code == 429
+
+
+def test_base_usdc_autonomous_claim_and_unlock(monkeypatch):
+    pay_to = "0x314DA6322525A9fD545bA43f06c5e71fC32c061f"
+    monkeypatch.setenv("PAY_TO_BASE_ADDRESS", pay_to)
+    monkeypatch.setenv("TOKEN_SIGNING_SECRET", "base-hmac-secret-test")
+
+    to_topic = "0x" + pay_to.lower().removeprefix("0x").rjust(64, "0")
+    from_topic = "0x" + "aa" * 32
+    valid_tx = "0x" + "11" * 32
+    wrong_tok_tx = "0x" + "22" * 32
+    failed_tx = "0x" + "33" * 32
+
+    class FakeResp:
+        def __init__(self, obj):
+            self._buf = io.BytesIO(json.dumps(obj).encode("utf-8"))
+        def read(self):
+            return self._buf.read()
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    def fake_rpc(req, timeout=15):
+        body = json.loads(req.data.decode("utf-8"))
+        txh = body["params"][0]
+        if txh == valid_tx:
+            return FakeResp({
+                "result": {
+                    "status": "0x1",
+                    "logs": [{
+                        "address": billing.BASE_USDC_CONTRACT,
+                        "topics": [billing.ERC20_TRANSFER_TOPIC, from_topic, to_topic],
+                        "data": hex(10_000_000),  # 10.00 USDC (6 decimals)
+                    }],
+                }
+            })
+        if txh == wrong_tok_tx:
+            return FakeResp({
+                "result": {
+                    "status": "0x1",
+                    "logs": [{
+                        "address": "0x000000000000000000000000000000000000dead",
+                        "topics": [billing.ERC20_TRANSFER_TOPIC, from_topic, to_topic],
+                        "data": hex(10_000_000),
+                    }],
+                }
+            })
+        if txh == failed_tx:
+            return FakeResp({"result": {"status": "0x0", "logs": []}})
+        return FakeResp({"result": None})
+
+    monkeypatch.setattr(billing.urllib.request, "urlopen", fake_rpc)
+
+    # Reject bad format, spoofed token contract, and reverted tx
+    assert client.post("/v1/billing/usdc/claim", json={"tx_hash": "not-a-hash"}).status_code == 400
+    assert client.post("/v1/billing/usdc/claim", json={"tx_hash": wrong_tok_tx}).status_code == 400
+    assert client.post("/v1/billing/usdc/claim", json={"tx_hash": failed_tx}).status_code == 400
+
+    # Valid 10 USDC transfer on Base -> instant Pro signed API key!
+    ok = client.post("/v1/billing/usdc/claim", json={"tx_hash": valid_tx})
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["tier"] == "usdc_pro"
+    assert body["amount_usdc"] == "10.00"
+    assert body["api_key"].startswith("csvdoc_v1.")
+
+    # Signed key immediately unlocks /v1/clean
+    clean_ok = client.post("/v1/clean", json={"csv_text": "k,v\nx,1\n"}, headers={"X-API-Key": body["api_key"]})
+    assert clean_ok.status_code == 200

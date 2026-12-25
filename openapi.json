@@ -3,7 +3,7 @@
   "info": {
     "title": "CSV Doctor Micro-API",
     "description": "Deterministic normalization for messy CSV/TSV exports: auto-detect encoding & delimiter, repair ragged rows, parse US/EU currencies & accounting negatives, standardize dates to ISO-8601, deduplicate rows & headers, infer column schema, and optionally redact PII.",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/health": {
@@ -71,6 +71,47 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response X402 Manifest  Well Known X402 Json Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/usdc/claim": {
+      "post": {
+        "summary": "Usdc Claim Endpoint",
+        "description": "Autonomously verify a Base Mainnet Native USDC payment tx and issue an instant API key.",
+        "operationId": "usdc_claim_endpoint_v1_billing_usdc_claim_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimUsdcRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Usdc Claim Endpoint V1 Billing Usdc Claim Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -514,6 +555,20 @@
           "order_id"
         ],
         "title": "CaptureOrderRequest"
+      },
+      "ClaimUsdcRequest": {
+        "properties": {
+          "tx_hash": {
+            "type": "string",
+            "title": "Tx Hash",
+            "description": "Confirmed Base Mainnet Native USDC transfer transaction hash (0x...)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tx_hash"
+        ],
+        "title": "ClaimUsdcRequest"
       },
       "CleanRequest": {
         "properties": {
