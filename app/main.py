@@ -14,7 +14,7 @@ import urllib.error
 from typing import Literal
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from app.billing import (
@@ -354,6 +354,11 @@ def _build_landing_html() -> str:
 </html>"""
 
 
+@app.head("/", include_in_schema=False)
+def landing_head() -> Response:
+    return Response(status_code=200)
+
+
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def landing() -> str:
     return _build_landing_html()
@@ -382,6 +387,11 @@ def llms_txt(request: Request) -> str:
         f"- Remote Streamable HTTP MCP Endpoint: {origin}/mcp\n"
         "- Local stdio MCP Server (all 45 suite tools): npx -y github:csndrdre/agent-toolbox-mcp\n"
     )
+
+
+@app.head("/health", include_in_schema=False)
+def health_head() -> Response:
+    return Response(status_code=200)
 
 
 @app.get("/health")
